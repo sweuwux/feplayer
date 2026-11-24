@@ -1,0 +1,9 @@
+C:/Users/DM/Desktop/ft2150/freetype-2.15.0/build/CMakeFiles/freetype.dir
+C:/Users/DM/Desktop/ft2150/freetype-2.15.0/build/CMakeFiles/package.dir
+C:/Users/DM/Desktop/ft2150/freetype-2.15.0/build/CMakeFiles/package_source.dir
+C:/Users/DM/Desktop/ft2150/freetype-2.15.0/build/CMakeFiles/edit_cache.dir
+C:/Users/DM/Desktop/ft2150/freetype-2.15.0/build/CMakeFiles/rebuild_cache.dir
+C:/Users/DM/Desktop/ft2150/freetype-2.15.0/build/CMakeFiles/list_install_components.dir
+C:/Users/DM/Desktop/ft2150/freetype-2.15.0/build/CMakeFiles/install.dir
+C:/Users/DM/Desktop/ft2150/freetype-2.15.0/build/CMakeFiles/install/local.dir
+C:/Users/DM/Desktop/ft2150/freetype-2.15.0/build/CMakeFiles/install/strip.dir
