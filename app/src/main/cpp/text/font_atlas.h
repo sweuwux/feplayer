@@ -1,7 +1,7 @@
 #pragma once
 #include <GLES3/gl3.h>
-#include <ft2build.h>
-#include FT_FREETYPE_H
+#include "ft2build.h"
+#include FT_FREETYPE_H"freetype/freetype.h"
 
 #include <cstdint>
 #include <unordered_map>

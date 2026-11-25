@@ -15,9 +15,13 @@ set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
 add_subdirectory(third_party/freetype-2.15.0)
 
 add_library(${CMAKE_PROJECT_NAME} SHARED
-        text_gen.cpp
-        font_atlas.cpp
-        text_render.cpp
+        quads/quad_gen.cpp
+        quads/quad_render.cpp
+        text/text_gen.cpp
+        text/font_atlas.cpp
+        text/text_render.cpp
+        input.cpp
+        files.cpp
         bridge.cpp
         update.cpp
         render.cpp)
