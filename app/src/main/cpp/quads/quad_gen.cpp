@@ -4,9 +4,9 @@
 namespace quad_gen {
 
     void generateRect(
-            const Rect& rect,
-            const QuadStyle& style,
-            std::vector<quad_render::RoundedQuad>& outBatch
+        const Rect& rect,
+        const QuadStyle& style,
+        std::vector<quad_render::RoundedQuad>& outBatch
     ) {
         if (rect.width <= 0.0f || rect.height <= 0.0f) return;
 
@@ -34,11 +34,11 @@ namespace quad_gen {
     }
 
     void generateBorderedRect(
-            const Rect& rect,
-            const QuadStyle& fillStyle,
-            uint32_t borderColor,
-            float borderWidth,
-            std::vector<quad_render::RoundedQuad>& outBatch
+        const Rect& rect,
+        const QuadStyle& fillStyle,
+        uint32_t borderColor,
+        float borderWidth,
+        std::vector<quad_render::RoundedQuad>& outBatch
     ) {
         if (rect.width <= 0.0f || rect.height <= 0.0f) return;
 
@@ -53,10 +53,10 @@ namespace quad_gen {
         generateRect(rect, QuadStyle::solid(borderColor, fillStyle.radius, fillStyle.z), outBatch);
 
         Rect innerRect{
-                rect.x + bw,
-                rect.y + bw,
-                rect.width - bw * 2.0f,
-                rect.height - bw * 2.0f
+            rect.x + bw,
+            rect.y + bw,
+            rect.width - bw * 2.0f,
+            rect.height - bw * 2.0f
         };
 
         if (innerRect.width > 0.0f && innerRect.height > 0.0f) {

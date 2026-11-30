@@ -13,6 +13,7 @@ set(FT_DISABLE_BROTLI ON CACHE BOOL "" FORCE)
 
 # Добавить FreeType
 add_subdirectory(third_party/freetype-2.15.0)
+target_compile_options(freetype PRIVATE -O3)
 
 add_library(${CMAKE_PROJECT_NAME} SHARED
         quads/quad_gen.cpp

@@ -22,8 +22,8 @@ namespace quad_render {
     void release();
 
     void renderQuadBatch(
-            std::span<const RoundedQuad> quads,
-            const float* viewProjMatrix4x4
+        std::span<const RoundedQuad> quads,
+        const float* viewProjMatrix4x4
     );
 
 }

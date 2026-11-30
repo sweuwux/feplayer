@@ -1,4 +1,5 @@
 #pragma once
+
 #include "quad_render.h"
 #include <vector>
 #include <array>
@@ -34,18 +35,18 @@ namespace quad_gen {
 
     // Добавить один скругленный прямоугольник в общий батч
     void generateRect(
-            const Rect& rect,
-            const QuadStyle& style,
-            std::vector<quad_render::RoundedQuad>& outBatch
+        const Rect &rect,
+        const QuadStyle &style,
+        std::vector<quad_render::RoundedQuad> &outBatch
     );
 
     // Добавить прямоугольник с рамкой в общий батч
     void generateBorderedRect(
-            const Rect& rect,
-            const QuadStyle& fillStyle,
-            uint32_t borderColor,
-            float borderWidth,
-            std::vector<quad_render::RoundedQuad>& outBatch
+        const Rect &rect,
+        const QuadStyle &fillStyle,
+        uint32_t borderColor,
+        float borderWidth,
+        std::vector<quad_render::RoundedQuad> &outBatch
     );
 
 }

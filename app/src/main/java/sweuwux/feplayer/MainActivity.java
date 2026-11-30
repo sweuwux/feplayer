@@ -31,7 +31,7 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
     }
 
     private native void nativeSetAssetManager(android.content.res.AssetManager assetManager);
-    private native void nativeInitActivity();
+    private native void nativeInitActivity(String cacheDir);
     private native void nativeReleaseActivity();
     private native void nativeOnStoragePermissionChanged(boolean granted);
 
@@ -39,6 +39,12 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
     private native void nativeOnSurfaceChanged(int width, int height);
     private native void nativeOnSurfaceDestroyed();
     private native void nativeOnInsetsChanged(int left, int top, int right, int bottom);
+
+
+    private native void nativeOnTouch(int action, int pointerId, float x, float y, float pressure);
+    private native void nativeOnKey(int action, int keyCode, int unicode);
+    private native void nativeOnBackPressed();
+
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -50,7 +56,7 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
         super.onCreate(savedInstanceState);
 
         nativeSetAssetManager(getAssets());
-        nativeInitActivity();
+        nativeInitActivity(getCacheDir().getAbsolutePath());
         nativeOnStoragePermissionChanged(hasAllFilesAccess());
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
@@ -62,6 +68,13 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
         surfaceView.getHolder().addCallback(this);
         setContentView(surfaceView);
 
+        getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                nativeOnBackPressed();
+            }
+        });
+
         ViewCompat.setOnApplyWindowInsetsListener(surfaceView, (v, windowInsets) -> {
             Insets insets = windowInsets.getInsets(
                     WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
@@ -70,6 +83,49 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
             return WindowInsetsCompat.CONSUMED;
         });
     }
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        int actionMasked = event.getActionMasked();
+        int pointerIndex = event.getActionIndex();
+
+        int mappedAction = actionMasked;
+        if (actionMasked == android.view.MotionEvent.ACTION_POINTER_DOWN) {
+            mappedAction = android.view.MotionEvent.ACTION_DOWN;
+        } else if (actionMasked == android.view.MotionEvent.ACTION_POINTER_UP) {
+            mappedAction = android.view.MotionEvent.ACTION_UP;
+        }
+
+        if (actionMasked == android.view.MotionEvent.ACTION_MOVE) {
+            int count = event.getPointerCount();
+            for (int i = 0; i < count; i++) {
+                nativeOnTouch(mappedAction, event.getPointerId(i), event.getX(i), event.getY(i), event.getPressure(i));
+            }
+        } else {
+            nativeOnTouch(mappedAction, event.getPointerId(pointerIndex), event.getX(pointerIndex), event.getY(pointerIndex), event.getPressure(pointerIndex));
+        }
+        return true;
+    }
+
+    @Override
+    public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
+        if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) {
+            return super.onKeyDown(keyCode, event);
+        }
+        nativeOnKey(0, keyCode, event.getUnicodeChar());
+        return true;
+    }
+
+    @Override
+    public boolean onKeyUp(int keyCode, android.view.KeyEvent event) {
+        if (keyCode == android.view.KeyEvent.KEYCODE_VOLUME_UP || keyCode == android.view.KeyEvent.KEYCODE_VOLUME_DOWN) {
+            return super.onKeyUp(keyCode, event);
+        }
+        nativeOnKey(1, keyCode, event.getUnicodeChar());
+        return true;
+    }
+
+
 
     @Override
     protected void onResume() {
@@ -121,6 +177,8 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
             }
         });
     }
+
+
 
     @Override
     public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {

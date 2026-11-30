@@ -13,21 +13,29 @@
 #include <chrono>
 #include <mutex>
 
+#include <condition_variable>
+#include <string>
+#include <algorithm>
 
 
 namespace bridge {
 
     namespace {
         // Окно и поток рендера
-        ANativeWindow* window = nullptr;
+        ANativeWindow *window = nullptr;
         std::thread renderThread;
-        std::atomic<bool> running{false};
         std::mutex windowMutex;
+        std::condition_variable cv;
+        bool threadStarted = false;
+        bool hasSurface = false;
+        bool glReady = false;
 
         // Состояние EGL
         EGLDisplay display = EGL_NO_DISPLAY;
         EGLSurface surface = EGL_NO_SURFACE;
         EGLContext context = EGL_NO_CONTEXT;
+        EGLConfig config = nullptr;
+        EGLint format = 0;
 
         // Размеры экрана и отступы
         std::atomic<int> width{0};
@@ -40,14 +48,19 @@ namespace bridge {
         std::atomic<int> insetBottom{0};
 
         // Связь с Java
-        AAssetManager* assetManager = nullptr;
-        JavaVM* jvm = nullptr;
+        AAssetManager *assetManager = nullptr;
+        std::string cacheDir;
+        JavaVM *jvm = nullptr;
         jobject activityRef = nullptr;
         jmethodID requestStorageMethodId = nullptr;
         std::atomic<bool> storagePermissionGranted{false};
         std::mutex jniMutex;
 
-        bool initEGL(ANativeWindow* nativeWindow) {
+        bool initContext() {
+            if (display != EGL_NO_DISPLAY && context != EGL_NO_CONTEXT) {
+                return true;
+            }
+
             display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
             if (display == EGL_NO_DISPLAY) return false;
             if (!eglInitialize(display, nullptr, nullptr)) return false;
@@ -62,25 +75,34 @@ namespace bridge {
                     EGL_NONE
             };
 
-            EGLConfig config;
-            EGLint numConfigs;
-            if (!eglChooseConfig(display, attribs, &config, 1, &numConfigs) || numConfigs == 0) return false;
+            EGLint numConfigs = 0;
+            if (!eglChooseConfig(display, attribs, &config, 1, &numConfigs) || numConfigs == 0) {
+                return false;
+            }
 
-            EGLint format;
             eglGetConfigAttrib(display, config, EGL_NATIVE_VISUAL_ID, &format);
-            ANativeWindow_setBuffersGeometry(nativeWindow, 0, 0, format);
-
-            surface = eglCreateWindowSurface(display, config, nativeWindow, nullptr);
-            if (surface == EGL_NO_SURFACE) return false;
 
             const EGLint contextAttribs[] = {
                     EGL_CONTEXT_CLIENT_VERSION, 3,
                     EGL_NONE
             };
             context = eglCreateContext(display, config, EGL_NO_CONTEXT, contextAttribs);
-            if (context == EGL_NO_CONTEXT) return false;
+            return context != EGL_NO_CONTEXT;
+        }
 
-            if (!eglMakeCurrent(display, surface, surface, context)) return false;
+        bool initSurface(ANativeWindow *nativeWindow) {
+            if (!nativeWindow || !initContext()) return false;
+
+            ANativeWindow_setBuffersGeometry(nativeWindow, 0, 0, format);
+
+            surface = eglCreateWindowSurface(display, config, nativeWindow, nullptr);
+            if (surface == EGL_NO_SURFACE) return false;
+
+            if (!eglMakeCurrent(display, surface, surface, context)) {
+                eglDestroySurface(display, surface);
+                surface = EGL_NO_SURFACE;
+                return false;
+            }
 
             eglSwapInterval(display, 1);
 
@@ -88,70 +110,82 @@ namespace bridge {
             height.store(ANativeWindow_getHeight(nativeWindow), std::memory_order_release);
             resized.store(true, std::memory_order_release);
 
+            if (!glReady) {
+                render::init();
+                glReady = true;
+            }
+
             return true;
         }
 
-        void destroyEGL() {
-            if (display != EGL_NO_DISPLAY) {
+        void destroySurface() {
+            if (display != EGL_NO_DISPLAY && surface != EGL_NO_SURFACE) {
                 eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-                if (context != EGL_NO_CONTEXT) eglDestroyContext(display, context);
-                if (surface != EGL_NO_SURFACE) eglDestroySurface(display, surface);
-                eglTerminate(display);
+                eglDestroySurface(display, surface);
+                surface = EGL_NO_SURFACE;
             }
-            display = EGL_NO_DISPLAY;
-            surface = EGL_NO_SURFACE;
-            context = EGL_NO_CONTEXT;
         }
 
         void loop() {
-            ANativeWindow* currentWindow = nullptr;
-            {
-                std::lock_guard<std::mutex> lock(windowMutex);
-                currentWindow = window;
-            }
-
-            if (!currentWindow || !initEGL(currentWindow)) return;
-
-            render::init();
-
             auto lastTime = std::chrono::steady_clock::now();
 
-            while (running.load(std::memory_order_acquire)) {
-                if (resized.exchange(false, std::memory_order_acq_rel)) {
-                    render::resize(
-                            width.load(std::memory_order_acquire),
-                            height.load(std::memory_order_acquire)
-                    );
+            while (true) {
+                bool canDraw = false;
+
+                {
+                    std::lock_guard<std::mutex> lock(windowMutex);
+                    if (hasSurface) {
+                        if (surface == EGL_NO_SURFACE && window != nullptr) {
+                            if (initSurface(window)) {
+                                lastTime = std::chrono::steady_clock::now();
+                            }
+                        }
+                        canDraw = (surface != EGL_NO_SURFACE);
+                    } else if (surface != EGL_NO_SURFACE) {
+                        destroySurface();
+                        cv.notify_all();
+                    }
                 }
 
                 auto now = std::chrono::steady_clock::now();
                 float dt = std::chrono::duration<float>(now - lastTime).count();
                 lastTime = now;
+                if (dt > 0.1f) dt = 0.1f;
 
-                if (dt > 0.1f) dt = 0.016f;
+                update::update(dt, !canDraw);
 
-                update::update(dt);
-                render::draw();
-
-                eglSwapBuffers(display, surface);
+                if (canDraw) {
+                    if (resized.exchange(false, std::memory_order_acq_rel)) {
+                        render::resize(
+                            width.load(std::memory_order_acquire),
+                            height.load(std::memory_order_acquire)
+                        );
+                    }
+                    render::draw();
+                    eglSwapBuffers(display, surface);
+                } else {
+                    // Когда свернуто: 100 Гц
+                    std::this_thread::sleep_until(now + std::chrono::milliseconds(10));
+                }
             }
-
-            render::release();
-            destroyEGL();
         }
     }
 
     ScreenInsets getScreenInsets() {
         return {
-                insetLeft.load(std::memory_order_acquire),
-                insetTop.load(std::memory_order_acquire),
-                insetRight.load(std::memory_order_acquire),
-                insetBottom.load(std::memory_order_acquire)
+            insetLeft.load(std::memory_order_acquire),
+            insetTop.load(std::memory_order_acquire),
+            insetRight.load(std::memory_order_acquire),
+            insetBottom.load(std::memory_order_acquire)
         };
     }
 
     AAssetManager* getAssetManager() {
         return assetManager;
+    }
+
+    std::string_view getCacheDir() {
+        return cacheDir;
     }
 
     bool hasStoragePermission() {
@@ -179,8 +213,7 @@ namespace bridge {
         }
     }
 
-}
-
+    }
 
 
 extern "C" {
@@ -196,7 +229,7 @@ Java_sweuwux_feplayer_MainActivity_nativeSetAssetManager(JNIEnv* env, jobject, j
 }
 
 JNIEXPORT void JNICALL
-Java_sweuwux_feplayer_MainActivity_nativeInitActivity(JNIEnv* env, jobject thiz) {
+Java_sweuwux_feplayer_MainActivity_nativeInitActivity(JNIEnv* env, jobject thiz, jstring jCacheDir) {
     std::lock_guard<std::mutex> lock(bridge::jniMutex);
     if (bridge::activityRef) {
         env->DeleteGlobalRef(bridge::activityRef);
@@ -205,6 +238,14 @@ Java_sweuwux_feplayer_MainActivity_nativeInitActivity(JNIEnv* env, jobject thiz)
     jclass cls = env->GetObjectClass(thiz);
     bridge::requestStorageMethodId = env->GetMethodID(cls, "requestAllFilesAccess", "()V");
     env->DeleteLocalRef(cls);
+
+    if (jCacheDir) {
+        const char* str = env->GetStringUTFChars(jCacheDir, nullptr);
+        if (str) {
+            bridge::cacheDir = str;
+            env->ReleaseStringUTFChars(jCacheDir, str);
+        }
+    }
 }
 
 JNIEXPORT void JNICALL
@@ -223,14 +264,19 @@ Java_sweuwux_feplayer_MainActivity_nativeOnStoragePermissionChanged(JNIEnv*, job
 }
 
 JNIEXPORT void JNICALL
-Java_sweuwux_feplayer_MainActivity_nativeOnSurfaceCreated(JNIEnv* env, jobject, jobject surface) {
+Java_sweuwux_feplayer_MainActivity_nativeOnSurfaceCreated(JNIEnv* env, jobject, jobject surf) {
     std::lock_guard<std::mutex> lock(bridge::windowMutex);
     if (bridge::window) {
         ANativeWindow_release(bridge::window);
     }
-    bridge::window = ANativeWindow_fromSurface(env, surface);
-    bridge::running.store(true, std::memory_order_release);
-    bridge::renderThread = std::thread(bridge::loop);
+    bridge::window = ANativeWindow_fromSurface(env, surf);
+    bridge::hasSurface = true;
+
+    if (!bridge::threadStarted) {
+        bridge::threadStarted = true;
+        bridge::renderThread = std::thread(bridge::loop);
+    }
+    bridge::cv.notify_all();
 }
 
 JNIEXPORT void JNICALL
@@ -242,11 +288,12 @@ Java_sweuwux_feplayer_MainActivity_nativeOnSurfaceChanged(JNIEnv*, jobject, jint
 
 JNIEXPORT void JNICALL
 Java_sweuwux_feplayer_MainActivity_nativeOnSurfaceDestroyed(JNIEnv*, jobject) {
-    bridge::running.store(false, std::memory_order_release);
-    if (bridge::renderThread.joinable()) {
-        bridge::renderThread.join();
-    }
-    std::lock_guard<std::mutex> lock(bridge::windowMutex);
+    std::unique_lock<std::mutex> lock(bridge::windowMutex);
+    bridge::hasSurface = false;
+    bridge::cv.notify_all();
+
+    bridge::cv.wait(lock, [] { return bridge::surface == EGL_NO_SURFACE; });
+
     if (bridge::window) {
         ANativeWindow_release(bridge::window);
         bridge::window = nullptr;
@@ -274,7 +321,6 @@ Java_sweuwux_feplayer_MainActivity_nativeOnTouch(JNIEnv*, jobject, jint action, 
         }
     });
 }
-
 JNIEXPORT void JNICALL
 Java_sweuwux_feplayer_MainActivity_nativeOnKey(JNIEnv*, jobject, jint action, jint keyCode, jint unicode) {
     input::pushEvent({
@@ -285,11 +331,9 @@ Java_sweuwux_feplayer_MainActivity_nativeOnKey(JNIEnv*, jobject, jint action, ji
         }
     });
 }
-
 JNIEXPORT void JNICALL
 Java_sweuwux_feplayer_MainActivity_nativeOnBackPressed(JNIEnv*, jobject) {
     input::pushEvent({ .type = input::EventType::BackPressed });
 }
-
 
 }

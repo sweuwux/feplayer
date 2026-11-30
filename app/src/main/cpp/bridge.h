@@ -1,5 +1,7 @@
 #pragma once
+
 #include <android/asset_manager.h>
+#include <string_view>
 
 namespace bridge {
 
@@ -12,6 +14,8 @@ namespace bridge {
 
     ScreenInsets getScreenInsets();
     AAssetManager* getAssetManager();
+
+    std::string_view getCacheDir();
 
     bool hasStoragePermission();
     void requestStoragePermission();
