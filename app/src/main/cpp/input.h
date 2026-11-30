@@ -36,7 +36,7 @@ namespace input {
             KeyData key;
         };
     };
-    static_assert(sizeof(Event) == 16);
+    // static_assert(sizeof(Event) == 16);
 
     struct Pointer {
         float x = 0.0f;

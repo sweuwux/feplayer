@@ -201,7 +201,7 @@ Java_sweuwux_feplayer_MainActivity_nativeInitActivity(JNIEnv* env, jobject thiz)
     if (bridge::activityRef) {
         env->DeleteGlobalRef(bridge::activityRef);
     }
-    bridge::activityRef = env->NewGlobalRef(thiz);
+    bridge::activityRef = env->NewGlobalRef(thiz); // GC такое не трогает
     jclass cls = env->GetObjectClass(thiz);
     bridge::requestStorageMethodId = env->GetMethodID(cls, "requestAllFilesAccess", "()V");
     env->DeleteLocalRef(cls);

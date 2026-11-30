@@ -133,12 +133,12 @@ namespace render {
 
         auto insets = bridge::getScreenInsets();
         float marginX = static_cast<float>(insets.left + 32);
-        float cursorY = static_cast<float>(insets.top + 32);
+        float cursorY = static_cast<float>(insets.top + 50);
         float contentWidth = static_cast<float>(screenWidth - insets.left - insets.right - 64);
 
         text_gen::TextStyle headerStyle{};
         headerStyle.pixelSize = 56.0f;
-        headerStyle.color = 0xFFFFDC64;
+        headerStyle.color = 0xFFFFFFFF;
         text_gen::generate2D(mainFont, "/sdcard/", marginX, cursorY, headerStyle, textBatch);
         cursorY += 85.0f;
 

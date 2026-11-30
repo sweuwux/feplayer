@@ -1,5 +1,5 @@
 #include "font_atlas.h"
-#include FT_MODULE_H"freetype/ftmodapi.h"
+#include FT_MODULE_H
 #include <fstream>
 #include <algorithm>
 #include <android/log.h>

@@ -4,15 +4,19 @@
 #include <bit>
 #include <algorithm>
 
+
+#include <android/log.h>
+#define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, "FePlayerInput", __VA_ARGS__)
+
 namespace input {
 
     namespace {
-        constexpr size_t QUEUE_CAPACITY = 256;
+        constexpr size_t QUEUE_CAPACITY = 256; // 2^N потому что & (cap - 1)
         constexpr size_t MAX_POINTERS = 10;
 
-        alignas(64) std::atomic<size_t> head{0};
-        alignas(64) std::atomic<size_t> tail{0};
-        alignas(64) std::array<Event, QUEUE_CAPACITY> ringBuffer{};
+        /* alignas(64) */ std::atomic<size_t> head{0};
+        /* alignas(64) */ std::atomic<size_t> tail{0};
+        /* alignas(64) */ std::array<Event, QUEUE_CAPACITY> ringBuffer{};
 
         std::array<Event, QUEUE_CAPACITY> frameEvents{};
         size_t frameEventCount = 0;
@@ -26,7 +30,8 @@ namespace input {
         const size_t nextHead = (currentHead + 1) & (QUEUE_CAPACITY - 1);
 
         if (nextHead == tail.load(std::memory_order_acquire)) {
-            return; // Очередь заполнена
+            LOGE("Cannot push event (need more capacity)");
+            return;
         }
 
         ringBuffer[currentHead] = ev;
