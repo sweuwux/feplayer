@@ -218,7 +218,7 @@ namespace files {
             return false;
         }
 
-        activePath.assign(dirPath);
+        activePath = dirPath;
 
         DIR* dir = opendir(activePath.c_str());
         if (!dir) return false;
@@ -232,9 +232,7 @@ namespace files {
         while ((ent = readdir(dir)) != nullptr) {
             const char* dname = ent->d_name;
 
-            if (*dname == '.' && (*(dname + 1) == '\0' || (*(dname + 1) == '.' && *(dname + 2) == '\0'))) {
-                continue;
-            }
+            if (*dname == '.' && (*(dname + 1) == '\0' || (*(dname + 1) == '.' && *(dname + 2) == '\0'))) continue;
 
             bool isDir = false;
             bool hasStat = false;
@@ -313,7 +311,7 @@ namespace files {
     }
 
     std::string_view getEntryName(size_t index) noexcept {
-        const DirEntry& e = dirEntries[index];
+        const auto& e = dirEntries[index];
         return { nameArena.data() + e.offset, e.len };
     }
 

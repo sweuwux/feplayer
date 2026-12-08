@@ -64,6 +64,19 @@ namespace font_atlas {
         FT_Select_Charmap(ftFace, FT_ENCODING_UNICODE);
         FT_Set_Pixel_Sizes(ftFace, 0, baseSize);
 
+        const char* fallbacks[] = {
+                "/system/fonts/NotoSansCJK-Regular.ttc",
+                "/system/fonts/NotoSansJP-Regular.otf",
+                "/system/fonts/DroidSansFallback.ttf"
+        };
+        for (const char* path : fallbacks) {
+            if (FT_New_Face(ftLibrary, path, 0, &ftFallbackFace) == 0) {
+                FT_Select_Charmap(ftFallbackFace, FT_ENCODING_UNICODE);
+                FT_Set_Pixel_Sizes(ftFallbackFace, 0, baseSize);
+                break;
+            }
+        }
+
         // Метрики шрифта в пикселях (FreeType хранит их в формате 26.6 fixed-point, поэтому >> 6)
         ascender = static_cast<float>(ftFace->size->metrics.ascender >> 6);
         descender = static_cast<float>(ftFace->size->metrics.descender >> 6);
@@ -101,23 +114,30 @@ namespace font_atlas {
     const GlyphMetrics* FontAtlas::rasterizeGlyph(uint32_t codepoint) {
         if (!ftFace || !textureId) return nullptr;
 
+        FT_Face targetFace = ftFace;
         FT_UInt glyphIndex = FT_Get_Char_Index(ftFace, codepoint);
-        // fallback '?'
+
+        if (glyphIndex == 0 && ftFallbackFace) {
+            FT_UInt fbIndex = FT_Get_Char_Index(ftFallbackFace, codepoint);
+            if (fbIndex != 0) {
+                targetFace = ftFallbackFace;
+                glyphIndex = fbIndex;
+            }
+        }
+
         if (glyphIndex == 0 && codepoint != '?') {
             glyphIndex = FT_Get_Char_Index(ftFace, '?');
         }
-
-        if (FT_Load_Glyph(ftFace, glyphIndex, FT_LOAD_DEFAULT)) {
+        if (FT_Load_Glyph(targetFace, glyphIndex, FT_LOAD_DEFAULT)) {
             LOGE("Failed to load glyph for codepoint: U+%04X", codepoint);
             return nullptr;
         }
-
-        if (FT_Render_Glyph(ftFace->glyph, FT_RENDER_MODE_SDF)) {
+        if (FT_Render_Glyph(targetFace->glyph, FT_RENDER_MODE_SDF)) {
             LOGE("Failed to render SDF glyph for codepoint: U+%04X", codepoint);
             return nullptr;
         }
 
-        FT_GlyphSlot slot = ftFace->glyph;
+        FT_GlyphSlot slot = targetFace->glyph;
         int bmpW = static_cast<int>(slot->bitmap.width);
         int bmpH = static_cast<int>(slot->bitmap.rows);
 
@@ -189,6 +209,10 @@ namespace font_atlas {
         if (textureId) {
             glDeleteTextures(1, &textureId);
             textureId = 0;
+        }
+        if (ftFallbackFace) {
+            FT_Done_Face(ftFallbackFace);
+            ftFallbackFace = nullptr;
         }
         if (ftFace) {
             FT_Done_Face(ftFace);

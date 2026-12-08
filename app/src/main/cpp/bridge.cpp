@@ -2,6 +2,7 @@
 #include "update.h"
 #include "render.h"
 #include "input.h"
+#include "audio/player.h"
 
 #include <jni.h>
 #include <android/native_window_jni.h>
@@ -55,6 +56,8 @@ namespace bridge {
         jmethodID requestStorageMethodId = nullptr;
         std::atomic<bool> storagePermissionGranted{false};
         std::mutex jniMutex;
+        jclass playbackServiceClass = nullptr;
+        jmethodID syncStateMethodId = nullptr;
 
         bool initContext() {
             if (display != EGL_NO_DISPLAY && context != EGL_NO_CONTEXT) {
@@ -213,15 +216,163 @@ namespace bridge {
         }
     }
 
+    void syncPlaybackNotification(
+            bool playing,
+            std::string_view title,
+            std::string_view artist,
+            float posSec,
+            float durSec,
+            std::span<const uint8_t> cover
+    ) {
+        std::lock_guard<std::mutex> lock(jniMutex);
+        if (!jvm || !activityRef || !playbackServiceClass || !syncStateMethodId) return;
+
+        JNIEnv* env = nullptr;
+        bool attached = false;
+
+        if (jvm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_EDETACHED) {
+            if (jvm->AttachCurrentThread(&env, nullptr) != JNI_OK) return;
+            attached = true;
+        }
+
+        if (env) {
+            std::string titleStr(title);
+            std::string artistStr(artist);
+            jstring jTitle = env->NewStringUTF(titleStr.c_str());
+            jstring jArtist = env->NewStringUTF(artistStr.c_str());
+
+            jbyteArray jCover = nullptr;
+            if (!cover.empty()) {
+                jCover = env->NewByteArray(static_cast<jsize>(cover.size()));
+                if (jCover) {
+                    env->SetByteArrayRegion(
+                        jCover, 0, static_cast<jsize>(cover.size()),
+                        reinterpret_cast<const jbyte*>(cover.data())
+                    );
+                }
+            }
+
+            const jlong posMs = static_cast<jlong>(posSec * 1000.0f);
+            const jlong durMs = static_cast<jlong>(durSec * 1000.0f);
+
+            env->CallStaticVoidMethod(
+                playbackServiceClass,
+                syncStateMethodId,
+                activityRef,
+                playing ? JNI_TRUE : JNI_FALSE,
+                jTitle,
+                jArtist,
+                posMs,
+                durMs,
+                jCover
+            );
+
+            if (jCover) env->DeleteLocalRef(jCover);
+            if (jArtist) env->DeleteLocalRef(jArtist);
+            if (jTitle) env->DeleteLocalRef(jTitle);
+        }
+
+        if (attached) {
+            jvm->DetachCurrentThread();
+        }
     }
+
+    Image decodeImage(std::span<const uint8_t> encoded) {
+        Image res{};
+        if (encoded.empty() || !jvm) return res;
+
+        JNIEnv* env = nullptr;
+        bool attached = false;
+        if (jvm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_EDETACHED) {
+            if (jvm->AttachCurrentThread(&env, nullptr) != JNI_OK) return res;
+            attached = true;
+        }
+
+        if (env) {
+            jbyteArray arr = env->NewByteArray(static_cast<jsize>(encoded.size()));
+            env->SetByteArrayRegion(arr, 0, static_cast<jsize>(encoded.size()),
+                    reinterpret_cast<const jbyte*>(encoded.data()));
+
+            jclass bfClass = env->FindClass("android/graphics/BitmapFactory");
+            jmethodID decodeMid = env->GetStaticMethodID(bfClass, "decodeByteArray", "([BII)Landroid/graphics/Bitmap;");
+            jobject bmp = env->CallStaticObjectMethod(bfClass, decodeMid, arr, 0, static_cast<jint>(encoded.size()));
+
+            if (bmp) {
+                jclass bmpClass = env->GetObjectClass(bmp);
+                jmethodID getW = env->GetMethodID(bmpClass, "getWidth", "()I");
+                jmethodID getH = env->GetMethodID(bmpClass, "getHeight", "()I");
+                jmethodID getPixels = env->GetMethodID(bmpClass, "getPixels", "([IIIIIII)V");
+                jmethodID recycle = env->GetMethodID(bmpClass, "recycle", "()V");
+
+                int w = env->CallIntMethod(bmp, getW);
+                int h = env->CallIntMethod(bmp, getH);
+                if (w > 0 && h > 0) {
+                    const size_t count = static_cast<size_t>(w) * static_cast<size_t>(h);
+                    std::vector<jint> argb(count);
+                    jintArray pxArr = env->NewIntArray(static_cast<jsize>(count));
+                    env->CallVoidMethod(bmp, getPixels, pxArr, 0, w, 0, 0, w, h);
+                    env->GetIntArrayRegion(pxArr, 0, static_cast<jsize>(count), argb.data());
+                    env->DeleteLocalRef(pxArr);
+
+                    res.width = w;
+                    res.height = h;
+                    res.rgba.resize(count * 4);
+
+                    uint64_t sumR = 0, sumG = 0, sumB = 0;
+                    for (size_t i = 0; i < count; i++) {
+                        uint32_t c = static_cast<uint32_t>(argb[i]);
+                        uint8_t r = (c >> 16) & 0xFF;
+                        uint8_t g = (c >> 8) & 0xFF;
+                        uint8_t b = c & 0xFF;
+                        uint8_t a = (c >> 24) & 0xFF;
+                        res.rgba[i * 4 + 0] = r;
+                        res.rgba[i * 4 + 1] = g;
+                        res.rgba[i * 4 + 2] = b;
+                        res.rgba[i * 4 + 3] = a;
+                        sumR += r;
+                        sumG += g;
+                        sumB += b;
+                    }
+                    // Средний цвет обложки
+                    uint32_t avgR = static_cast<uint32_t>((sumR / count) * 0.42);
+                    uint32_t avgG = static_cast<uint32_t>((sumG / count) * 0.42);
+                    uint32_t avgB = static_cast<uint32_t>((sumB / count) * 0.42);
+                    res.avgColor = 0xFF000000u | (avgR << 16) | (avgG << 8) | avgB;
+                }
+                env->CallVoidMethod(bmp, recycle);
+                env->DeleteLocalRef(bmpClass);
+                env->DeleteLocalRef(bmp);
+            }
+            env->DeleteLocalRef(bfClass);
+            env->DeleteLocalRef(arr);
+        }
+
+        if (attached) jvm->DetachCurrentThread();
+        return res;
+    }
+}
 
 
 extern "C" {
 
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
     bridge::jvm = vm;
+    JNIEnv* env = nullptr;
+    if (vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) == JNI_OK && env) {
+        jclass cls = env->FindClass("sweuwux/feplayer/PlaybackService");
+        if (cls) {
+            bridge::playbackServiceClass = static_cast<jclass>(env->NewGlobalRef(cls));
+            bridge::syncStateMethodId = env->GetStaticMethodID(
+                    bridge::playbackServiceClass,
+                    "syncState",
+                    "(Landroid/content/Context;ZLjava/lang/String;Ljava/lang/String;JJ[B)V"
+            );
+            env->DeleteLocalRef(cls);
+        }
+    }
     return JNI_VERSION_1_6;
 }
+
 
 JNIEXPORT void JNICALL
 Java_sweuwux_feplayer_MainActivity_nativeSetAssetManager(JNIEnv* env, jobject, jobject mgr) {
@@ -335,5 +486,27 @@ JNIEXPORT void JNICALL
 Java_sweuwux_feplayer_MainActivity_nativeOnBackPressed(JNIEnv*, jobject) {
     input::pushEvent({ .type = input::EventType::BackPressed });
 }
+
+JNIEXPORT void JNICALL Java_sweuwux_feplayer_PlaybackService_nativeOnPlay(JNIEnv*, jclass) {
+    player::play();
+}
+
+JNIEXPORT void JNICALL Java_sweuwux_feplayer_PlaybackService_nativeOnPause(JNIEnv*, jclass) {
+    player::pause();
+}
+
+JNIEXPORT void JNICALL Java_sweuwux_feplayer_PlaybackService_nativeOnPrev(JNIEnv*, jclass) {
+    update::playPrevTrack();
+}
+
+JNIEXPORT void JNICALL Java_sweuwux_feplayer_PlaybackService_nativeOnNext(JNIEnv*, jclass) {
+    update::playNextTrack();
+}
+
+
+JNIEXPORT void JNICALL Java_sweuwux_feplayer_PlaybackService_nativeOnSeek(JNIEnv*, jclass, jfloat sec) {
+    player::seek(sec);
+}
+
 
 }

@@ -135,6 +135,9 @@ public class MainActivity extends AppCompatActivity implements SurfaceHolder.Cal
 
     @Override
     protected void onDestroy() {
+        if (isFinishing()) {
+            stopService(new Intent(this, PlaybackService.class));
+        }
         nativeReleaseActivity();
         super.onDestroy();
     }

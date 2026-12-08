@@ -50,6 +50,7 @@ namespace font_atlas {
 
         FT_Library ftLibrary = nullptr;
         FT_Face ftFace = nullptr;
+        FT_Face ftFallbackFace = nullptr;
         std::vector<uint8_t> fontBuffer;
 
         GLuint textureId = 0;
